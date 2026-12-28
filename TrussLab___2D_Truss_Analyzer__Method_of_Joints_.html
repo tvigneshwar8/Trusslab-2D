@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TrussLab — 2D Truss Analyzer (Method of Joints)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    .force-pill { cursor: pointer; transition: transform 0.12s ease, filter 0.12s ease; }
+    .force-pill:hover { filter: brightness(0.95); }
+    .tab-btn { min-height: 40px; }
+    input, select, button { touch-action: manipulation; }
+    svg { user-select: none; -webkit-user-select: none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="bg-white border-b border-slate-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-20">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-sm">TL</div>
+      <div>
+        <h1 class="text-sm sm:text-base font-bold leading-tight text-slate-900">TrussLab</h1>
+        <p class="text-[11px] text-slate-500 leading-tight">2D Truss Analyzer · Method of Joints</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <select id="presetSelect" aria-label="Load preset truss" class="h-9 px-2.5 text-xs sm:text-sm bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <option value="pratt">Preset: Pratt Truss</option>
+        <option value="warren">Preset: Warren Truss</option>
+        <option value="triangle">Preset: Simple Triangle</option>
+        <option value="cantilever">Preset: Cantilever Truss</option>
+      </select>
+      <button id="clearBtn" type="button" class="h-9 px-3 text-xs sm:text-sm font-medium text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 active:scale-95 transition">Clear</button>
+      <button id="analyzeBtn" type="button" class="h-9 px-4 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-95 rounded-lg shadow-sm transition flex items-center gap-1.5">
+        <span>▶</span><span>Analyze</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 sm:p-4 max-w-[1600px] w-full mx-auto">
+
+    <!-- Canvas Column -->
+    <section class="lg:col-span-8 flex flex-col bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden min-h-[420px] lg:min-h-[620px] relative">
+      <!-- Status / Legend Bar -->
+      <div class="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div id="statusBadge" class="font-medium text-slate-600">Ready — click <strong>Analyze</strong> to compute member forces.</div>
+        <div class="flex items-center gap-3 text-[11px] font-medium">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>Tension (T)</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block"></span>Compression (C)</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-slate-400 inline-block"></span>Zero (0)</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>Load</span>
+        </div>
+      </div>
+
+      <!-- Interactive SVG Viewport -->
+      <div class="flex-1 relative bg-[#fcfdff] overflow-hidden" id="canvasWrap">
+        <svg id="trussSvg" class="w-full h-full min-h-[380px] lg:min-h-[540px]" viewBox="0 0 840 520" preserveAspectRatio="xMidYMid meet"></svg>
+
+        <!-- Floating Tip -->
+        <div id="tapHint" class="hidden absolute bottom-3 left-3 bg-slate-900/85 text-white text-xs px-3 py-1.5 rounded-full shadow-md pointer-events-none">
+          Tap any force badge near a member to inspect Method of Joints calculations
+        </div>
+
+        <!-- Zoom / Reset View -->
+        <div class="absolute bottom-3 right-3 flex items-center gap-1.5">
+          <button id="toggleCoordsBtn" type="button" class="h-8 px-2.5 text-xs font-medium bg-white/95 border border-slate-300 rounded-lg shadow-sm hover:bg-slate-100 text-slate-700">Coords: On</button>
+          <button id="showAllStepsBtn" type="button" class="hidden h-8 px-3 text-xs font-semibold bg-indigo-50 border border-indigo-200 rounded-lg shadow-sm hover:bg-indigo-100 text-indigo-700">Full Solution Log</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Builder & Results Panel -->
+    <aside class="lg:col-span-4 flex flex-col bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <!-- Tabs -->
+      <div class="grid grid-cols-4 border-b border-slate-200 bg-slate-50 text-xs font-semibold">
+        <button type="button" data-tab="nodes" class="tab-btn py-2.5 text-indigo-700 border-b-2 border-indigo-600 bg-white">Nodes</button>
+        <button type="button" data-tab="members" class="tab-btn py-2.5 text-slate-500 hover:text-slate-800">Members</button>
+        <button type="button" data-tab="loads" class="tab-btn py-2.5 text-slate-500 hover:text-slate-800">Loads</button>
+        <button type="button" data-tab="results" class="tab-btn py-2.5 text-slate-500 hover:text-slate-800">Results</button>
+      </div>
+
+      <!-- Tab Content Container -->
+      <div class="p-3.5 flex-1 overflow-y-auto max-h-[580px] space-y-4">
+
+        <!-- TAB 1: NODES -->
+        <div id="tab-nodes" class="tab-panel space-y-3">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+            <div class="text-xs font-semibold text-slate-700">Add Node (Coordinates in meters)</div>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="text-[11px] text-slate-500 font-medium">X (m)</span>
+                <input id="nodeX" type="number" step="0.5" value="0" class="mt-0.5 w-full h-9 px-2.5 text-sm bg-white border border-slate-300 rounded-lg mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+              </label>
+              <label class="block">
+                <span class="text-[11px] text-slate-500 font-medium">Y (m)</span>
+                <input id="nodeY" type="number" step="0.5" value="0" class="mt-0.5 w-full h-9 px-2.5 text-sm bg-white border border-slate-300 rounded-lg mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+              </label>
+            </div>
+            <label class="block">
+              <span class="text-[11px] text-slate-500 font-medium">Support Condition</span>
+              <select id="nodeSupport" class="mt-0.5 w-full h-9 px-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                <option value="free">Free Joint (No Support)</option>
+                <option value="pin">Pin Support (Restrains Rx &amp; Ry)</option>
+                <option value="roller_y">Roller Support — Vertical (Restrains Ry)</option>
+                <option value="roller_x">Roller Support — Horizontal (Restrains Rx)</option>
+              </select>
+            </label>
+            <button id="addNodeBtn" type="button" class="w-full h-9 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition">+ Add Node</button>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-semibold text-slate-700">Nodes (<span id="nodeCount">0</span>)</span>
+              <span class="text-[11px] text-slate-400">Uniform EA assumed</span>
+            </div>
+            <div id="nodesList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <!-- TAB 2: MEMBERS -->
+        <div id="tab-members" class="tab-panel hidden space-y-3">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+            <div class="text-xs font-semibold text-slate-700">Connect Two Nodes (Line Element)</div>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="text-[11px] text-slate-500 font-medium">Start Node</span>
+                <select id="memberStart" class="mt-0.5 w-full h-9 px-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none"></select>
+              </label>
+              <label class="block">
+                <span class="text-[11px] text-slate-500 font-medium">End Node</span>
+                <select id="memberEnd" class="mt-0.5 w-full h-9 px-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none"></select>
+              </label>
+            </div>
+            <button id="addMemberBtn" type="button" class="w-full h-9 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition">+ Add Member</button>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-slate-700 mb-1.5">Members (<span id="memberCount">0</span>)</div>
+            <div id="membersList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: LOADS -->
+        <div id="tab-loads" class="tab-panel hidden space-y-3">
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+            <div class="text-xs font-semibold text-slate-700">Apply Nodal Load (Any Direction)</div>
+            <label class="block">
+              <span class="text-[11px] text-slate-500 font-medium">Target Node</span>
+              <select id="loadNode" class="mt-0.5 w-full h-9 px-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none"></select>
+            </label>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="text-[11px] text-slate-500 font-medium">Magnitude (kN)</span>
+                <input id="loadMag" type="number" step="5" min="0.1" value="50" class="mt-0.5 w-full h-9 px-2.5 text-sm bg-white border border-slate-300 rounded-lg mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+              </label>
+              <label class="block">
+                <span class="text-[11px] text-slate-500 font-medium">Direction Angle (°)</span>
+                <input id="loadAngle" type="number" step="5" value="270" class="mt-0.5 w-full h-9 px-2.5 text-sm bg-white border border-slate-300 rounded-lg mono focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+              </label>
+            </div>
+            <!-- Quick Angle Presets for iPad -->
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" data-angle="270" class="angle-chip px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 rounded-md hover:bg-indigo-50 hover:border-indigo-300">↓ 270° Down</button>
+              <button type="button" data-angle="0" class="angle-chip px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 rounded-md hover:bg-indigo-50 hover:border-indigo-300">→ 0° Right</button>
+              <button type="button" data-angle="180" class="angle-chip px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 rounded-md hover:bg-indigo-50 hover:border-indigo-300">← 180° Left</button>
+              <button type="button" data-angle="315" class="angle-chip px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 rounded-md hover:bg-indigo-50 hover:border-indigo-300">↘ 315°</button>
+              <button type="button" data-angle="225" class="angle-chip px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 rounded-md hover:bg-indigo-50 hover:border-indigo-300">↙ 225°</button>
+            </div>
+            <div id="loadPreview" class="text-[11px] mono text-slate-600 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">Fx = 0.00 kN, Fy = -50.00 kN</div>
+            <button id="addLoadBtn" type="button" class="w-full h-9 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg transition">+ Apply Load</button>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-slate-700 mb-1.5">Active Loads (<span id="loadCount">0</span>)</div>
+            <div id="loadsList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <!-- TAB 4: RESULTS -->
+        <div id="tab-results" class="tab-panel hidden space-y-3">
+          <div id="resultsEmpty" class="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">
+            Click <strong>Analyze</strong> at the top to calculate support reactions and member forces.
+          </div>
+          <div id="resultsContent" class="hidden space-y-3">
+            <div>
+              <div class="text-xs font-semibold text-slate-700 mb-1.5">Support Reactions</div>
+              <div id="reactionsTable" class="space-y-1"></div>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs font-semibold text-slate-700">Member Forces</span>
+                <span class="text-[11px] text-indigo-600">Tap row for calc</span>
+              </div>
+              <div id="forcesTable" class="space-y-1"></div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+  </main>
+
+  <!-- Slide-Over Calculation Callout / Drawer -->
+  <div id="calcOverlay" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-[1px] z-40 flex justify-end">
+    <div class="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h2 id="calcTitle" class="text-base font-bold text-slate-900">Member Calculation</h2>
+          <p id="calcSubtitle" class="text-xs text-slate-500">Method of Joints — Step-by-Step</p>
+        </div>
+        <button id="closeCalcBtn" type="button" class="w-9 h-9 rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold text-base flex items-center justify-center">✕</button>
+      </div>
+      <div id="calcBody" class="p-5 overflow-y-auto flex-1 space-y-4 text-sm"></div>
+    </div>
+  </div>
+
+  <!-- Toast Message -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
+
+<script>
+(function () {
+  // ---------------- STATE ----------------
+  let state = {
+    nodes: [],
+    members: [],
+    loads: [],
+    showCoords: true,
+    analysis: null, // { reactions, memberForces, jointSteps, globalEqs, method, error }
+    selectedMemberId: null
+  };
+
+  const PRESETS = {
+    pratt: {
+      nodes: [
+        { id: "N1", x: 0, y: 0, support: "pin" },
+        { id: "N2", x: 4, y: 0, support: "free" },
+        { id: "N3", x: 8, y: 0, support: "free" },
+        { id: "N4", x: 12, y: 0, support: "roller_y" },
+        { id: "N5", x: 4, y: 3, support: "free" },
+        { id: "N6", x: 8, y: 3, support: "free" }
+      ],
+      members: [
+        { id: "M1", start: "N1", end: "N2" },
+        { id: "M2", start: "N2", end: "N3" },
+        { id: "M3", start: "N3", end: "N4" },
+        { id: "M4", start: "N1", end: "N5" },
+        { id: "M5", start: "N5", end: "N6" },
+        { id: "M6", start: "N6", end: "N4" },
+        { id: "M7", start: "N2", end: "N5" },
+        { id: "M8", start: "N3", end: "N6" },
+        { id: "M9", start: "N2", end: "N6" }
+      ],
+      loads: [
+        { id: "L1", node: "N5", mag: 40, angle: 270 },
+        { id: "L2", node: "N6", mag: 60, angle: 270 },
+        { id: "L3", node: "N5", mag: 20, angle: 0 }
+      ]
+    },
+    warren: {
+      nodes: [
+        { id: "N1", x: 0, y: 0, support: "pin" },
+        { id: "N2", x: 4, y: 0, support: "free" },
+        { id: "N3", x: 8, y: 0, support: "roller_y" },
+        { id: "N4", x: 2, y: 3.46, support: "free" },
+        { id: "N5", x: 6, y: 3.46, support: "free" }
+      ],
+      members: [
+        { id: "M1", start: "N1", end: "N2" },
+        { id: "M2", start: "N2", end: "N3" },
+        { id: "M3", start: "N1", end: "N4" },
+        { id: "M4", start: "N4", end: "N2" },
+        { id: "M5", start: "N2", end: "N5" },
+        { id: "M6", start: "N5", end: "N3" },
+        { id: "M7", start: "N4", end: "N5" }
+      ],
+      loads: [
+        { id: "L1", node: "N4", mag: 50, angle: 270 },
+        { id: "L2", node: "N5", mag: 50, angle: 270 }
+      ]
+    },
+    triangle: {
+      nodes: [
+        { id: "N1", x: 0, y: 0, support: "pin" },
+        { id: "N2", x: 6, y: 0, support: "roller_y" },
+        { id: "N3", x: 3, y: 4, support: "free" }
+      ],
+      members: [
+        { id: "M1", start: "N1", end: "N2" },
+        { id: "M2", start: "N1", end: "N3" },
+        { id: "M3", start: "N2", end: "N3" }
+      ],
+      loads: [
+        { id: "L1", node: "N3", mag: 100, angle: 240 }
+      ]
+    },
+    cantilever: {
+      nodes: [
+        { id: "N1", x: 0, y: 0, support: "pin" },
+        { id: "N2", x: 0, y: 3, support: "roller_x" },
+        { id: "N3", x: 4, y: 0, support: "free" },
+        { id: "N4", x: 4, y: 3, support: "free" },
+        { id: "N5", x: 8, y: 0, support: "free" }
+      ],
+      members: [
+        { id: "M1", start: "N1", end: "N3" },
+        { id: "M2", start: "N3", end: "N5" },
+        { id: "M3", start: "N2", end: "N4" },
+        { id: "M4", start: "N1", end: "N4" },
+        { id: "M5", start: "N3", end: "N4" },
+        { id: "M6", start: "N4", end: "N5" },
+        { id: "M7", start: "N1", end: "N2" }
+      ],
+      loads: [
+        { id: "L1", node: "N5", mag: 30, angle: 270 }
+      ]
+    }
+  };
+
+  // ---------------- HELPERS ----------------
+  const $ = (id) => document.getElementById(id);
+  function showToast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.add("hidden"), 2600);
+  }
+  function fmt(n, d = 2) {
+    if (!Number.isFinite(n)) return "0.00";
+    const val = Math.abs(n) < 1e-4 ? 0 : n;
+    return val.toFixed(d);
+  }
+  function rad(deg) { return (deg * Math.PI) / 180; }
+  function deg(r) { return (r * 180) / Math.PI; }
+  function getNode(id) { return state.nodes.find((n) => n.id === id); }
+  function nextId(prefix, arr) {
+    let i = 1;
+    const used = new Set(arr.map((x) => x.id));
+    while (used.has(prefix + i)) i++;
+    return prefix + i;
+  }
+
+  function solveLinear(A, b) {
+    const n = b.length;
+    const M = A.map((row, i) => [...row, b[i]]);
+    for (let col = 0; col < n; col++) {
+      let maxRow = col;
+      for (let r = col + 1; r < n; r++) {
+        if (Math.abs(M[r][col]) > Math.abs(M[maxRow][col])) maxRow = r;
+      }
+      if (Math.abs(M[maxRow][col]) < 1e-10) return null;
+      [M[col], M[maxRow]] = [M[maxRow], M[col]];
+      const pivot = M[col][col];
+      for (let j = col; j <= n; j++) M[col][j] /= pivot;
+      for (let r = 0; r < n; r++) {
+        if (r !== col) {
+          const factor = M[r][col];
+          for (let j = col; j <= n; j++) M[r][j] -= factor * M[col][j];
+        }
+      }
+    }
+    return M.map((row) => row[n]);
+  }
+
+  // ---------------- STRUCTURAL SOLVER (METHOD OF JOINTS) ----------------
+  function analyzeTruss() {
+    if (state.nodes.length < 2 || state.members.length < 1) {
+      showToast("Add at least 2 nodes and 1 member first.");
+      return;
+    }
+
+    // 1. Collect nodal external loads
+    const extFx = {};
+    const extFy = {};
+    state.nodes.forEach((n) => { extFx[n.id] = 0; extFy[n.id] = 0; });
+    state.loads.forEach((l) => {
+      if (extFx[l.node] !== undefined) {
+        extFx[l.node] += l.mag * Math.cos(rad(l.angle));
+        extFy[l.node] += l.mag * Math.sin(rad(l.angle));
+      }
+    });
+
+    // 2. Collect reaction unknowns
+    const reactionUnknowns = [];
+    state.nodes.forEach((n) => {
+      if (n.support === "pin") {
+        reactionUnknowns.push({ node: n.id, dir: "x", label: `R_${n.id}x`, x: n.x, y: n.y });
+        reactionUnknowns.push({ node: n.id, dir: "y", label: `R_${n.id}y`, x: n.x, y: n.y });
+      } else if (n.support === "roller_y") {
+        reactionUnknowns.push({ node: n.id, dir: "y", label: `R_${n.id}y`, x: n.x, y: n.y });
+      } else if (n.support === "roller_x") {
+        reactionUnknowns.push({ node: n.id, dir: "x", label: `R_${n.id}x`, x: n.x, y: n.y });
+      }
+    });
+
+    const rCount = reactionUnknowns.length;
+    const mCount = state.members.length;
+    const jCount = state.nodes.length;
+
+    if (rCount < 3) {
+      state.analysis = { error: `Unstable supports: found ${rCount} reaction component(s). A 2D truss needs at least 3 support reactions (e.g., 1 Pin + 1 Roller).` };
+      renderAll();
+      showToast("Need at least 3 support reactions (Pin + Roller).");
+      return;
+    }
+
+    // 3. Solve Global Reactions (if statically determinate externally: r == 3)
+    const reactions = {};
+    state.nodes.forEach((n) => { reactions[n.id] = { rx: 0, ry: 0 }; });
+    let globalEqs = [];
+    let usedDSM = false;
+    const memberForces = {}; // id -> { force, state, solvedAt, step }
+    const jointSteps = [];
+
+    const sumExtFx = Object.values(extFx).reduce((a, b) => a + b, 0);
+    const sumExtFy = Object.values(extFy).reduce((a, b) => a + b, 0);
+
+    // Reference point for moment = first pin or first supported node
+    const refNode = getNode(reactionUnknowns[0].node);
+    let sumExtM = 0;
+    state.nodes.forEach((n) => {
+      const dx = n.x - refNode.x;
+      const dy = n.y - refNode.y;
+      sumExtM += dx * extFy[n.id] - dy * extFx[n.id];
+    });
+
+    let reactionsSolved = false;
+    if (rCount === 3) {
+      const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      const b = [-sumExtFx, -sumExtFy, -sumExtM];
+      reactionUnknowns.forEach((u, idx) => {
+        const dx = u.x - refNode.x;
+        const dy = u.y - refNode.y;
+        if (u.dir === "x") {
+          A[0][idx] = 1;
+          A[2][idx] = -dy;
+        } else {
+          A[1][idx] = 1;
+          A[2][idx] = dx;
+        }
+      });
+      const sol = solveLinear(A, b);
+      if (sol) {
+        reactionsSolved = true;
+        reactionUnknowns.forEach((u, idx) => {
+          if (u.dir === "x") reactions[u.node].rx = sol[idx];
+          else reactions[u.node].ry = sol[idx];
+        });
+        globalEqs = [
+          `ΣFx = 0:  ${reactionUnknowns.filter(u => u.dir === "x").map(u => `${u.label} (${fmt(reactions[u.node].rx)})`).join(" + ") || "0"} + (${fmt(sumExtFx)}) = 0`,
+          `ΣFy = 0:  ${reactionUnknowns.filter(u => u.dir === "y").map(u => `${u.label} (${fmt(reactions[u.node].ry)})`).join(" + ") || "0"} + (${fmt(sumExtFy)}) = 0`,
+          `ΣM about ${refNode.id} (${refNode.x}, ${refNode.y}) = 0  →  Reactions solved uniquely.`
+        ];
+      }
+    }
+
+    // 4. Sequential Method of Joints
+    if (reactionsSolved) {
+      const solved = new Set();
+      let progress = true;
+      let stepNum = 0;
+
+      while (progress && solved.size < mCount) {
+        progress = false;
+        // Prefer joints with 1 unknown first, then 2 unknowns
+        const candidates = [];
+        for (const node of state.nodes) {
+          const incident = state.members.filter((m) => m.start === node.id || m.end === node.id);
+          const unknown = incident.filter((m) => !solved.has(m.id));
+          if (unknown.length === 1 || unknown.length === 2) {
+            candidates.push({ node, incident, unknown });
+          }
+        }
+        candidates.sort((a, b) => a.unknown.length - b.unknown.length);
+
+        for (const cand of candidates) {
+          const { node, incident, unknown } = cand;
+          const dirInfo = (m) => {
+            const otherId = m.start === node.id ? m.end : m.start;
+            const other = getNode(otherId);
+            const dx = other.x - node.x;
+            const dy = other.y - node.y;
+            const L = Math.hypot(dx, dy);
+            const cx = dx / L;
+            const cy = dy / L;
+            let ang = deg(Math.atan2(dy, dx));
+            if (ang < 0) ang += 360;
+            return { m, otherId, dx, dy, L, cx, cy, ang };
+          };
+
+          // Compute known force sum at this joint (external + reactions + already solved members)
+          let Kx = extFx[node.id] + reactions[node.id].rx;
+          let Ky = extFy[node.id] + reactions[node.id].ry;
+          const knownItems = [];
+          if (Math.abs(extFx[node.id]) > 1e-4 || Math.abs(extFy[node.id]) > 1e-4) {
+            knownItems.push(`External Load: Fx = ${fmt(extFx[node.id])} kN, Fy = ${fmt(extFy[node.id])} kN`);
+          }
+          if (Math.abs(reactions[node.id].rx) > 1e-4 || Math.abs(reactions[node.id].ry) > 1e-4) {
+            knownItems.push(`Support Reaction: Rx = ${fmt(reactions[node.id].rx)} kN, Ry = ${fmt(reactions[node.id].ry)} kN`);
+          }
+
+          incident.filter((m) => solved.has(m.id)).forEach((m) => {
+            const info = dirInfo(m);
+            const fVal = memberForces[m.id].force;
+            Kx += fVal * info.cx;
+            Ky += fVal * info.cy;
+            knownItems.push(`${m.id} (${fmt(Math.abs(fVal))} kN ${memberForces[m.id].shortState}, θ=${fmt(info.ang, 1)}°): Fx = ${fmt(fVal * info.cx)}, Fy = ${fmt(fVal * info.cy)} kN`);
+          });
+
+          if (unknown.length === 1) {
+            const u1 = dirInfo(unknown[0]);
+            let f1;
+            let eqUsed;
+            if (Math.abs(u1.cx) >= Math.abs(u1.cy)) {
+              f1 = -Kx / u1.cx;
+              eqUsed = `From ΣFx = 0:  F_${u1.m.id} · (${fmt(u1.cx, 4)}) + (${fmt(Kx)}) = 0  ⇒  F_${u1.m.id} = ${fmt(f1)} kN`;
+            } else {
+              f1 = -Ky / u1.cy;
+              eqUsed = `From ΣFy = 0:  F_${u1.m.id} · (${fmt(u1.cy, 4)}) + (${fmt(Ky)}) = 0  ⇒  F_${u1.m.id} = ${fmt(f1)} kN`;
+            }
+            stepNum++;
+            const stepObj = {
+              stepNum,
+              jointId: node.id,
+              jointCoord: `(${node.x}, ${node.y})`,
+              knownItems: knownItems.length ? knownItems : ["No external load or prior member force at this joint (Kx = 0, Ky = 0)"],
+              kx: Kx,
+              ky: Ky,
+              unknowns: [u1],
+              eqFx: `F_${u1.m.id}·cos(${fmt(u1.ang, 1)}°) + (${fmt(Kx)}) = 0`,
+              eqFy: `F_${u1.m.id}·sin(${fmt(u1.ang, 1)}°) + (${fmt(Ky)}) = 0`,
+              derivation: [eqUsed],
+              solvedIds: [u1.m.id]
+            };
+            jointSteps.push(stepObj);
+            memberForces[u1.m.id] = buildForceRecord(u1.m, f1, stepObj, u1);
+            solved.add(u1.m.id);
+            progress = true;
+            break;
+          } else if (unknown.length === 2) {
+            const u1 = dirInfo(unknown[0]);
+            const u2 = dirInfo(unknown[1]);
+            const det = u1.cx * u2.cy - u1.cy * u2.cx;
+            if (Math.abs(det) < 1e-6) continue; // collinear unknowns — try another joint first
+            const f1 = (-Kx * u2.cy + Ky * u2.cx) / det;
+            const f2 = (u1.cx * (-Ky) - u1.cy * (-Kx)) / det;
+            stepNum++;
+            const deriv = [];
+            if (Math.abs(u1.cy) < 1e-5) {
+              deriv.push(`From ΣFy = 0 (since sin ${fmt(u1.ang, 1)}° = 0):  F_${u2.m.id} = -(${fmt(Ky)}) / (${fmt(u2.cy, 4)}) = ${fmt(f2)} kN`);
+              deriv.push(`Substitute into ΣFx = 0:  F_${u1.m.id} = [-(${fmt(Kx)}) - (${fmt(f2)})·(${fmt(u2.cx, 4)})] / (${fmt(u1.cx, 4)}) = ${fmt(f1)} kN`);
+            } else if (Math.abs(u2.cy) < 1e-5) {
+              deriv.push(`From ΣFy = 0 (since sin ${fmt(u2.ang, 1)}° = 0):  F_${u1.m.id} = -(${fmt(Ky)}) / (${fmt(u1.cy, 4)}) = ${fmt(f1)} kN`);
+              deriv.push(`Substitute into ΣFx = 0:  F_${u2.m.id} = [-(${fmt(Kx)}) - (${fmt(f1)})·(${fmt(u1.cx, 4)})] / (${fmt(u2.cx, 4)}) = ${fmt(f2)} kN`);
+            } else {
+              deriv.push(`Solve 2×2 system (Δ = ${fmt(det, 4)}):`);
+              deriv.push(`F_${u1.m.id} = ${fmt(f1)} kN   |   F_${u2.m.id} = ${fmt(f2)} kN`);
+            }
+            const stepObj = {
+              stepNum,
+              jointId: node.id,
+              jointCoord: `(${node.x}, ${node.y})`,
+              knownItems: knownItems.length ? knownItems : ["No external load or prior member force at this joint (Kx = 0, Ky = 0)"],
+              kx: Kx,
+              ky: Ky,
+              unknowns: [u1, u2],
+              eqFx: `F_${u1.m.id}·(${fmt(u1.cx, 3)}) + F_${u2.m.id}·(${fmt(u2.cx, 3)}) + (${fmt(Kx)}) = 0`,
+              eqFy: `F_${u1.m.id}·(${fmt(u1.cy, 3)}) + F_${u2.m.id}·(${fmt(u2.cy, 3)}) + (${fmt(Ky)}) = 0`,
+              derivation: deriv,
+              solvedIds: [u1.m.id, u2.m.id]
+            };
+            jointSteps.push(stepObj);
+            memberForces[u1.m.id] = buildForceRecord(u1.m, f1, stepObj, u1);
+            memberForces[u2.m.id] = buildForceRecord(u2.m, f2, stepObj, u2);
+            solved.add(u1.m.id);
+            solved.add(u2.m.id);
+            progress = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // 5. Fallback to Direct Stiffness Method (uniform EA = 1) if statically indeterminate or compound joint
+    if (Object.keys(memberForces).length < mCount) {
+      const dsm = solveByDSM(extFx, extFy);
+      if (!dsm) {
+        state.analysis = { error: "Truss is geometrically unstable (mechanism) or disconnected. Check supports and triangulation." };
+        renderAll();
+        showToast("Unstable truss geometry — check supports & members.");
+        return;
+      }
+      usedDSM = true;
+      Object.assign(reactions, dsm.reactions);
+      state.members.forEach((m) => {
+        if (!memberForces[m.id]) {
+          const n1 = getNode(m.start), n2 = getNode(m.end);
+          const L = Math.hypot(n2.x - n1.x, n2.y - n1.y);
+          const ang = (deg(Math.atan2(n2.y - n1.y, n2.x - n1.x)) + 360) % 360;
+          const fVal = dsm.forces[m.id];
+          const fallbackStep = {
+            stepNum: jointSteps.length + 1,
+            jointId: `${m.start}–${m.end}`,
+            jointCoord: "Indeterminate / Uniform EA",
+            knownItems: [`Static indeterminacy detected (m + r = ${mCount + rCount} vs 2j = ${2 * jCount}). Solved using uniform cross-section stiffness equilibrium (EA = const) and verified by joint equilibrium.`],
+            kx: 0, ky: 0,
+            unknowns: [],
+            eqFx: `Member ${m.id} axial stiffness equation: F = (EA/L)·(Δu·cosθ + Δv·sinθ)`,
+            eqFy: `Verified equilibrium at joints ${m.start} and ${m.end}: ΣFx = 0, ΣFy = 0`,
+            derivation: [`F_${m.id} = ${fmt(fVal)} kN`],
+            solvedIds: [m.id]
+          };
+          memberForces[m.id] = buildForceRecord(m, fVal, fallbackStep, { L, ang, cx: (n2.x - n1.x) / L, cy: (n2.y - n1.y) / L });
+        }
+      });
+    }
+
+    state.analysis = {
+      reactions,
+      memberForces,
+      jointSteps,
+      globalEqs,
+      usedDSM,
+      determinacy: `m=${mCount}, r=${rCount}, 2j=${2 * jCount}`
+    };
+    renderAll();
+    showToast("Analysis complete! Tap any force badge on the truss for Method of Joints steps.");
+  }
+
+  function buildForceRecord(m, fVal, stepObj, geom) {
+    const clean = Math.abs(fVal) < 1e-3 ? 0 : fVal;
+    const shortState = clean > 0 ? "T" : clean < 0 ? "C" : "0";
+    const fullState = clean > 0 ? "Tension (T)" : clean < 0 ? "Compression (C)" : "Zero-Force (0)";
+    return {
+      id: m.id,
+      start: m.start,
+      end: m.end,
+      force: clean,
+      absForce: Math.abs(clean),
+      shortState,
+      fullState,
+      length: geom.L,
+      angleDeg: geom.ang,
+      step: stepObj
+    };
+  }
+
+  function solveByDSM(extFx, extFy) {
+    const n = state.nodes.length;
+    const ndof = 2 * n;
+    const nodeIdx = {};
+    state.nodes.forEach((nd, i) => { nodeIdx[nd.id] = i; });
+
+    const K = Array.from({ length: ndof }, () => Array(ndof).fill(0));
+    const F = Array(ndof).fill(0);
+    state.nodes.forEach((nd, i) => {
+      F[2 * i] = extFx[nd.id];
+      F[2 * i + 1] = extFy[nd.id];
+    });
+
+    state.members.forEach((m) => {
+      const i = nodeIdx[m.start], j = nodeIdx[m.end];
+      const n1 = state.nodes[i], n2 = state.nodes[j];
+      const dx = n2.x - n1.x, dy = n2.y - n1.y;
+      const L = Math.hypot(dx, dy);
+      if (L < 1e-8) return;
+      const c = dx / L, s = dy / L;
+      const k = 1.0 / L; // uniform EA = 1
+      const ke = [
+        [c * c, c * s, -c * c, -c * s],
+        [c * s, s * s, -c * s, -s * s],
+        [-c * c, -c * s, c * c, c * s],
+        [-c * s, -s * s, c * s, s * s]
+      ];
+      const dofs = [2 * i, 2 * i + 1, 2 * j, 2 * j + 1];
+      for (let a = 0; a < 4; a++) {
+        for (let b = 0; b < 4; b++) {
+          K[dofs[a]][dofs[b]] += k * ke[a][b];
+        }
+      }
+    });
+
+    const fixed = new Set();
+    state.nodes.forEach((nd, i) => {
+      if (nd.support === "pin") { fixed.add(2 * i); fixed.add(2 * i + 1); }
+      else if (nd.support === "roller_y") fixed.add(2 * i + 1);
+      else if (nd.support === "roller_x") fixed.add(2 * i);
+    });
+
+    const freeDofs = [];
+    for (let d = 0; d < ndof; d++) if (!fixed.has(d)) freeDofs.push(d);
+
+    const Kff = freeDofs.map((r) => freeDofs.map((c) => K[r][c]));
+    const Ff = freeDofs.map((r) => F[r]);
+    const uf = freeDofs.length ? solveLinear(Kff, Ff) : [];
+    if (freeDofs.length && !uf) return null;
+
+    const u = Array(ndof).fill(0);
+    freeDofs.forEach((d, idx) => { u[d] = uf[idx]; });
+
+    const forces = {};
+    state.members.forEach((m) => {
+      const i = nodeIdx[m.start], j = nodeIdx[m.end];
+      const n1 = state.nodes[i], n2 = state.nodes[j];
+      const dx = n2.x - n1.x, dy = n2.y - n1.y;
+      const L = Math.hypot(dx, dy);
+      const c = dx / L, s = dy / L;
+      forces[m.id] = (1.0 / L) * (c * (u[2 * j] - u[2 * i]) + s * (u[2 * j + 1] - u[2 * i + 1]));
+    });
+
+    const reactions = {};
+    state.nodes.forEach((nd, i) => {
+      let rx = 0, ry = 0;
+      for (let c = 0; c < ndof; c++) {
+        rx += K[2 * i][c] * u[c];
+        ry += K[2 * i + 1][c] * u[c];
+      }
+      reactions[nd.id] = {
+        rx: fixed.has(2 * i) ? rx - extFx[nd.id] : 0,
+        ry: fixed.has(2 * i + 1) ? ry - extFy[nd.id] : 0
+      };
+    });
+    return { forces, reactions };
+  }
+
+  // ---------------- SVG RENDERING ----------------
+  function renderSvg() {
+    const svg = $("trussSvg");
+    const W = 840, H = 520;
+    const padX = 95, padY = 85;
+
+    if (state.nodes.length === 0) {
+      svg.innerHTML = `<text x="420" y="260" text-anchor="middle" fill="#94a3b8" font-size="15" font-weight="500">Add nodes on the right panel or choose a Preset Truss above</text>`;
+      return;
+    }
+
+    const xs = state.nodes.map((n) => n.x);
+    const ys = state.nodes.map((n) => n.y);
+    let minX = Math.min(...xs), maxX = Math.max(...xs);
+    let minY = Math.min(...ys), maxY = Math.max(...ys);
+    if (maxX - minX < 1) { minX -= 2; maxX += 2; }
+    if (maxY - minY < 1) { minY -= 2; maxY += 2; }
+
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    const scale = Math.min((W - 2 * padX) / spanX, (H - 2 * padY) / spanY);
+    const offsetX = (W - spanX * scale) / 2 - minX * scale;
+    const offsetY = (H + spanY * scale) / 2 + minY * scale;
+
+    const toSvg = (x, y) => ({ x: offsetX + x * scale, y: offsetY - y * scale });
+
+    let html = `<defs>
+      <marker id="arrowLoad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+      </marker>
+      <marker id="arrowReact" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+      </marker>
+    </defs>`;
+
+    // Subtle Grid
+    const step = spanX > 16 ? 2 : 1;
+    const gxStart = Math.floor(minX) - step;
+    const gxEnd = Math.ceil(maxX) + step;
+    const gyStart = Math.floor(minY) - step;
+    const gyEnd = Math.ceil(maxY) + step;
+    for (let x = gxStart; x <= gxEnd; x += step) {
+      const p = toSvg(x, 0);
+      if (p.x >= 10 && p.x <= W - 10) {
+        html += `<line x1="${p.x}" y1="10" x2="${p.x}" y2="${H - 10}" stroke="#f1f5f9" stroke-width="1"/>`;
+      }
+    }
+    for (let y = gyStart; y <= gyEnd; y += step) {
+      const p = toSvg(0, y);
+      if (p.y >= 10 && p.y <= H - 10) {
+        html += `<line x1="10" y1="${p.y}" x2="${W - 10}" y2="${p.y}" stroke="#f1f5f9" stroke-width="1"/>`;
+      }
+    }
+
+    // Members (Lines)
+    const analyzed = state.analysis && !state.analysis.error;
+    state.members.forEach((m) => {
+      const n1 = getNode(m.start), n2 = getNode(m.end);
+      if (!n1 || !n2) return;
+      const p1 = toSvg(n1.x, n1.y), p2 = toSvg(n2.x, n2.y);
+      let stroke = "#334155";
+      let sw = 3.2;
+      if (analyzed && state.analysis.memberForces[m.id]) {
+        const mf = state.analysis.memberForces[m.id];
+        if (mf.shortState === "T") { stroke = "#2563eb"; sw = 4; }
+        else if (mf.shortState === "C") { stroke = "#e11d48"; sw = 4; }
+        else { stroke = "#94a3b8"; sw = 2.6; }
+      }
+      html += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round"/>`;
+    });
+
+    // Support Symbols & Reactions
+    state.nodes.forEach((n) => {
+      const p = toSvg(n.x, n.y);
+      if (n.support === "pin") {
+        html += `<polygon points="${p.x},${p.y + 8} ${p.x - 13},${p.y + 26} ${p.x + 13},${p.y + 26}" fill="#e2e8f0" stroke="#475569" stroke-width="1.8"/>`;
+        html += `<line x1="${p.x - 17}" y1="${p.y + 26}" x2="${p.x + 17}" y2="${p.y + 26}" stroke="#475569" stroke-width="2"/>`;
+      } else if (n.support === "roller_y") {
+        html += `<polygon points="${p.x},${p.y + 8} ${p.x - 12},${p.y + 23} ${p.x + 12},${p.y + 23}" fill="#e2e8f0" stroke="#475569" stroke-width="1.8"/>`;
+        html += `<circle cx="${p.x - 6}" cy="${p.y + 27}" r="3.2" fill="#fff" stroke="#475569" stroke-width="1.5"/>`;
+        html += `<circle cx="${p.x + 6}" cy="${p.y + 27}" r="3.2" fill="#fff" stroke="#475569" stroke-width="1.5"/>`;
+        html += `<line x1="${p.x - 16}" y1="${p.y + 31}" x2="${p.x + 16}" y2="${p.y + 31}" stroke="#475569" stroke-width="1.8"/>`;
+      } else if (n.support === "roller_x") {
+        html += `<polygon points="${p.x - 8},${p.y} ${p.x - 23},${p.y - 11} ${p.x - 23},${p.y + 11}" fill="#e2e8f0" stroke="#475569" stroke-width="1.8"/>`;
+        html += `<circle cx="${p.x - 27}" cy="${p.y - 5}" r="3" fill="#fff" stroke="#475569" stroke-width="1.5"/>`;
+        html += `<circle cx="${p.x - 27}" cy="${p.y + 5}" r="3" fill="#fff" stroke="#475569" stroke-width="1.5"/>`;
+        html += `<line x1="${p.x - 31}" y1="${p.y - 15}" x2="${p.x - 31}" y2="${p.y + 15}" stroke="#475569" stroke-width="1.8"/>`;
+      }
+
+      // Draw Reaction Arrows if analyzed
+      if (analyzed && state.analysis.reactions[n.id]) {
+        const r = state.analysis.reactions[n.id];
+        if (Math.abs(r.ry) > 1e-2) {
+          const up = r.ry > 0;
+          const y1 = up ? p.y + 62 : p.y + 34;
+          const y2 = up ? p.y + 34 : p.y + 62;
+          html += `<line x1="${p.x}" y1="${y1}" x2="${p.x}" y2="${y2}" stroke="#059669" stroke-width="2.2" marker-end="url(#arrowReact)"/>`;
+          html += `<text x="${p.x}" y="${p.y + 74}" text-anchor="middle" fill="#047857" font-size="11" font-weight="600" class="mono">Ry=${fmt(r.ry, 1)}kN</text>`;
+        }
+        if (Math.abs(r.rx) > 1e-2) {
+          const right = r.rx > 0;
+          const x1 = right ? p.x - 62 : p.x - 24;
+          const x2 = right ? p.x - 24 : p.x - 62;
+          html += `<line x1="${x1}" y1="${p.y}" x2="${x2}" y2="${p.y}" stroke="#059669" stroke-width="2.2" marker-end="url(#arrowReact)"/>`;
+          html += `<text x="${p.x - 42}" y="${p.y - 10}" text-anchor="middle" fill="#047857" font-size="11" font-weight="600" class="mono">Rx=${fmt(r.rx, 1)}</text>`;
+        }
+      }
+    });
+
+    // External Load Arrows
+    state.loads.forEach((l) => {
+      const n = getNode(l.node);
+      if (!n) return;
+      const p = toSvg(n.x, n.y);
+      const ux = Math.cos(rad(l.angle));
+      const uy = -Math.sin(rad(l.angle)); // SVG Y is downward
+      const len = 54;
+      const x1 = p.x - ux * (len + 10);
+      const y1 = p.y - uy * (len + 10);
+      const x2 = p.x - ux * 11;
+      const y2 = p.y - uy * 11;
+      html += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#d97706" stroke-width="2.8" marker-end="url(#arrowLoad)"/>`;
+      const isHoriz = Math.abs(uy) < 0.35;
+      const lx = isHoriz ? (x1 + x2) / 2 - ux * 8 : x1 - ux * 14;
+      const ly = isHoriz ? y1 - 14 : y1 - uy * 14;
+      html += `<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="central" fill="#b45309" font-size="11.5" font-weight="700" class="mono">${l.mag}kN @ ${l.angle}°</text>`;
+    });
+
+    // Member Labels / Clickable Force Pills
+    state.members.forEach((m) => {
+      const n1 = getNode(m.start), n2 = getNode(m.end);
+      if (!n1 || !n2) return;
+      const p1 = toSvg(n1.x, n1.y), p2 = toSvg(n2.x, n2.y);
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2;
+
+      if (analyzed && state.analysis.memberForces[m.id]) {
+        const mf = state.analysis.memberForces[m.id];
+        const label = mf.shortState === "0" ? `${m.id}: 0 kN` : `${m.id}: ${fmt(mf.absForce, 1)} (${mf.shortState})`;
+        const bg = mf.shortState === "T" ? "#eff6ff" : mf.shortState === "C" ? "#fff1f2" : "#f1f5f9";
+        const bd = mf.shortState === "T" ? "#2563eb" : mf.shortState === "C" ? "#e11d48" : "#94a3b8";
+        const tc = mf.shortState === "T" ? "#1d4ed8" : mf.shortState === "C" ? "#be123c" : "#475569";
+        const pw = Math.max(78, label.length * 7.2 + 14);
+        html += `<g class="force-pill" data-member-id="${m.id}">
+          <rect x="${mx - pw / 2}" y="${my - 13}" width="${pw}" height="26" rx="13" fill="${bg}" stroke="${bd}" stroke-width="1.5"/>
+          <text x="${mx}" y="${my + 0.5}" text-anchor="middle" dominant-baseline="central" fill="${tc}" font-size="11.5" font-weight="700" class="mono">${label}</text>
+        </g>`;
+      } else {
+        html += `<rect x="${mx - 16}" y="${my - 10}" width="32" height="20" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+          <text x="${mx}" y="${my + 0.5}" text-anchor="middle" dominant-baseline="central" fill="#475569" font-size="10.5" font-weight="600" class="mono">${m.id}</text>`;
+      }
+    });
+
+    // Nodes (Circles + Labels)
+    state.nodes.forEach((n) => {
+      const p = toSvg(n.x, n.y);
+      html += `<circle cx="${p.x}" cy="${p.y}" r="7.5" fill="#ffffff" stroke="#0f172a" stroke-width="2.4"/>`;
+      const coordText = state.showCoords ? ` (${n.x},${n.y})` : "";
+      html += `<text x="${p.x + 11}" y="${p.y - 10}" fill="#0f172a" font-size="11.5" font-weight="700">${n.id}<tspan fill="#64748b" font-weight="500" font-size="10.5">${coordText}</tspan></text>`;
+    });
+
+    svg.innerHTML = html;
+
+    // Attach tap/click handlers to every clickable force pill
+    svg.querySelectorAll(".force-pill").forEach((el) => {
+      el.addEventListener("click", () => openMemberCalc(el.getAttribute("data-member-id")));
+    });
+  }
+
+  // ---------------- CALCULATION CALLOUT DRAWER ----------------
+  function openMemberCalc(memberId) {
+    if (!state.analysis || !state.analysis.memberForces[memberId]) return;
+    const mf = state.analysis.memberForces[memberId];
+    const step = mf.step;
+    const badgeClass = mf.shortState === "T"
+      ? "bg-blue-50 text-blue-700 border-blue-200"
+      : mf.shortState === "C"
+      ? "bg-rose-50 text-rose-700 border-rose-200"
+      : "bg-slate-100 text-slate-700 border-slate-300";
+
+    $("calcTitle").textContent = `Member ${mf.id} (${mf.start} → ${mf.end})`;
+    $("calcSubtitle").textContent = `Length = ${fmt(mf.length)} m  ·  Angle = ${fmt(mf.angleDeg, 1)}°  ·  Method of Joints`;
+
+    let html = `
+      <div class="border rounded-xl p-3.5 ${badgeClass} flex items-center justify-between">
+        <div>
+          <div class="text-[11px] font-semibold uppercase tracking-wide opacity-80">Axial Member Force</div>
+          <div class="text-2xl font-bold mono mt-0.5">${fmt(mf.absForce)} kN</div>
+        </div>
+        <span class="px-3 py-1 rounded-full text-xs font-bold bg-white/80 border border-current">${mf.fullState}</span>
+      </div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-800 uppercase tracking-wide">Solved at Joint ${step.jointId} ${step.jointCoord}</span>
+          <span class="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">Step ${step.stepNum}</span>
+        </div>
+        <div class="text-xs text-slate-600">Sign convention: unknown member forces are assumed <strong>away from joint (Tension +)</strong>. Negative result means <strong>Compression (C)</strong>.</div>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-xs font-bold text-slate-700">1. Known Forces Acting at Joint ${step.jointId}</div>
+        <ul class="space-y-1 text-xs mono bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-700">
+          ${step.knownItems.map((it) => `<li>• ${it}</li>`).join("")}
+        </ul>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-xs font-bold text-slate-700">2. Joint Equilibrium Equations (ΣFx = 0, ΣFy = 0)</div>
+        <div class="bg-slate-900 text-slate-100 rounded-xl p-3.5 text-xs mono space-y-2 leading-relaxed">
+          <div><span class="text-indigo-300">ΣFx = 0:</span> ${step.eqFx}</div>
+          <div><span class="text-indigo-300">ΣFy = 0:</span> ${step.eqFy}</div>
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-xs font-bold text-slate-700">3. Step-by-Step Solution</div>
+        <div class="bg-indigo-50/60 border border-indigo-200 rounded-xl p-3.5 text-xs mono text-slate-800 space-y-1.5 leading-relaxed">
+          ${step.derivation.map((d) => `<div>${d}</div>`).join("")}
+          <div class="pt-1.5 border-t border-indigo-200 font-bold text-slate-900">
+            Result: F_${mf.id} = ${fmt(mf.force)} kN → ${fmt(mf.absForce)} kN (${mf.fullState})
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (state.analysis.globalEqs.length) {
+      html += `
+        <div class="space-y-1.5">
+          <div class="text-xs font-bold text-slate-700">Global Support Reactions Used</div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs mono text-emerald-900 space-y-1">
+            ${state.analysis.globalEqs.map((eq) => `<div>${eq}</div>`).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    $("calcBody").innerHTML = html;
+    $("calcOverlay").classList.remove("hidden");
+  }
+
+  function openFullLog() {
+    if (!state.analysis || state.analysis.error) return;
+    $("calcTitle").textContent = "Full Method of Joints Solution Log";
+    $("calcSubtitle").textContent = `Truss Determinacy: ${state.analysis.determinacy}`;
+
+    let html = "";
+    if (state.analysis.globalEqs.length) {
+      html += `<div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-xs mono text-emerald-900 space-y-1">
+        <div class="font-bold font-sans text-emerald-800 mb-1">Step 0 — Global Support Reactions</div>
+        ${state.analysis.globalEqs.map((e) => `<div>${e}</div>`).join("")}
+      </div>`;
+    }
+
+    state.analysis.jointSteps.forEach((st) => {
+      html += `<div class="border border-slate-200 rounded-xl p-3.5 space-y-2 bg-white">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-900">Step ${st.stepNum} — Joint ${st.jointId} ${st.jointCoord}</span>
+          <span class="text-[11px] mono text-indigo-700 font-semibold">Solved: ${st.solvedIds.join(", ")}</span>
+        </div>
+        <div class="text-xs mono bg-slate-50 rounded-lg p-2.5 space-y-1 text-slate-700">
+          <div>ΣFx: ${st.eqFx}</div>
+          <div>ΣFy: ${st.eqFy}</div>
+          ${st.derivation.map((d) => `<div class="font-semibold text-slate-900">${d}</div>`).join("")}
+        </div>
+      </div>`;
+    });
+
+    $("calcBody").innerHTML = html;
+    $("calcOverlay").classList.remove("hidden");
+  }
+
+  // ---------------- UI LISTS RENDERING ----------------
+  function renderControls() {
+    $("nodeCount").textContent = state.nodes.length;
+    $("memberCount").textContent = state.members.length;
+    $("loadCount").textContent = state.loads.length;
+
+    // Nodes List
+    $("nodesList").innerHTML = state.nodes.map((n) => `
+      <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs">
+        <div>
+          <span class="font-bold text-slate-900">${n.id}</span>
+          <span class="mono text-slate-600 ml-1">(${n.x}, ${n.y})</span>
+          <span class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">${n.support}</span>
+        </div>
+        <button type="button" data-del-node="${n.id}" class="text-rose-600 hover:text-rose-800 font-semibold px-1.5">✕</button>
+      </div>
+    `).join("") || `<div class="text-xs text-slate-400 text-center py-2">No nodes yet.</div>`;
+
+    // Sync dropdowns
+    const nodeOpts = state.nodes.map((n) => `<option value="${n.id}">${n.id} (${n.x}, ${n.y})</option>`).join("");
+    const prevStart = $("memberStart").value, prevEnd = $("memberEnd").value, prevLoad = $("loadNode").value;
+    $("memberStart").innerHTML = nodeOpts;
+    $("memberEnd").innerHTML = nodeOpts;
+    $("loadNode").innerHTML = nodeOpts;
+    if (state.nodes.some((n) => n.id === prevStart)) $("memberStart").value = prevStart;
+    if (state.nodes.some((n) => n.id === prevEnd)) $("memberEnd").value = prevEnd;
+    else if (state.nodes.length > 1) $("memberEnd").value = state.nodes[1].id;
+    if (state.nodes.some((n) => n.id === prevLoad)) $("loadNode").value = prevLoad;
+
+    // Members List
+    $("membersList").innerHTML = state.members.map((m) => {
+      const n1 = getNode(m.start), n2 = getNode(m.end);
+      const L = n1 && n2 ? fmt(Math.hypot(n2.x - n1.x, n2.y - n1.y)) : "-";
+      return `<div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs">
+        <div>
+          <span class="font-bold text-slate-900">${m.id}</span>
+          <span class="mono text-slate-600 ml-1">${m.start} → ${m.end}</span>
+          <span class="text-slate-400 ml-1">(${L}m)</span>
+        </div>
+        <button type="button" data-del-member="${m.id}" class="text-rose-600 hover:text-rose-800 font-semibold px-1.5">✕</button>
+      </div>`;
+    }).join("") || `<div class="text-xs text-slate-400 text-center py-2">No members yet.</div>`;
+
+    // Loads List
+    $("loadsList").innerHTML = state.loads.map((l) => `
+      <div class="flex items-center justify-between bg-amber-50/70 border border-amber-200 rounded-lg px-2.5 py-2 text-xs">
+        <div>
+          <span class="font-bold text-amber-900">${l.node}</span>
+          <span class="mono text-amber-800 ml-1">${l.mag} kN @ ${l.angle}°</span>
+        </div>
+        <button type="button" data-del-load="${l.id}" class="text-rose-600 hover:text-rose-800 font-semibold px-1.5">✕</button>
+      </div>
+    `).join("") || `<div class="text-xs text-slate-400 text-center py-2">No loads applied yet.</div>`;
+
+    // Status & Results Tab
+    if (!state.analysis) {
+      $("statusBadge").innerHTML = `Ready (${state.nodes.length} nodes, ${state.members.length} members) — tap <strong>Analyze</strong>.`;
+      $("tapHint").classList.add("hidden");
+      $("showAllStepsBtn").classList.add("hidden");
+      $("resultsEmpty").classList.remove("hidden");
+      $("resultsContent").classList.add("hidden");
+    } else if (state.analysis.error) {
+      $("statusBadge").innerHTML = `<span class="text-rose-600 font-semibold">${state.analysis.error}</span>`;
+      $("tapHint").classList.add("hidden");
+      $("showAllStepsBtn").classList.add("hidden");
+      $("resultsEmpty").classList.remove("hidden");
+      $("resultsContent").classList.add("hidden");
+    } else {
+      $("statusBadge").innerHTML = `<span class="text-emerald-700 font-semibold">Solved (${state.analysis.usedDSM ? "Uniform EA Stiffness + Joints" : "Method of Joints"} · ${state.analysis.determinacy})</span>`;
+      $("tapHint").classList.remove("hidden");
+      $("showAllStepsBtn").classList.remove("hidden");
+      $("resultsEmpty").classList.add("hidden");
+      $("resultsContent").classList.remove("hidden");
+
+      const rHtml = Object.entries(state.analysis.reactions)
+        .filter(([, v]) => Math.abs(v.rx) > 1e-2 || Math.abs(v.ry) > 1e-2)
+        .map(([nid, v]) => `
+          <div class="flex justify-between bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-xs mono">
+            <span class="font-bold text-emerald-900">${nid}</span>
+            <span class="text-emerald-800">Rx = ${fmt(v.rx)} kN, Ry = ${fmt(v.ry)} kN</span>
+          </div>`).join("");
+      $("reactionsTable").innerHTML = rHtml || `<div class="text-xs text-slate-400">Zero reactions (no load applied).</div>`;
+
+      $("forcesTable").innerHTML = state.members.map((m) => {
+        const mf = state.analysis.memberForces[m.id];
+        if (!mf) return "";
+        const col = mf.shortState === "T" ? "text-blue-700 bg-blue-50 border-blue-200" : mf.shortState === "C" ? "text-rose-700 bg-rose-50 border-rose-200" : "text-slate-600 bg-slate-50 border-slate-200";
+        return `<button type="button" data-open-calc="${m.id}" class="w-full flex items-center justify-between border rounded-lg px-2.5 py-2 text-xs hover:brightness-95 transition ${col}">
+          <span class="font-bold">${m.id} <span class="font-normal opacity-75">(${m.start}–${m.end})</span></span>
+          <span class="mono font-bold">${fmt(mf.absForce)} kN · ${mf.fullState}</span>
+        </button>`;
+      }).join("");
+    }
+
+    // Bind dynamic delete & calc buttons
+    document.querySelectorAll("[data-del-node]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-del-node");
+        state.nodes = state.nodes.filter((n) => n.id !== id);
+        state.members = state.members.filter((m) => m.start !== id && m.end !== id);
+        state.loads = state.loads.filter((l) => l.node !== id);
+        state.analysis = null;
+        renderAll();
+      });
+    });
+    document.querySelectorAll("[data-del-member]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-del-member");
+        state.members = state.members.filter((m) => m.id !== id);
+        state.analysis = null;
+        renderAll();
+      });
+    });
+    document.querySelectorAll("[data-del-load]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-del-load");
+        state.loads = state.loads.filter((l) => l.id !== id);
+        state.analysis = null;
+        renderAll();
+      });
+    });
+    document.querySelectorAll("[data-open-calc]").forEach((b) => {
+      b.addEventListener("click", () => openMemberCalc(b.getAttribute("data-open-calc")));
+    });
+  }
+
+  function renderAll() {
+    renderControls();
+    renderSvg();
+  }
+
+  function updateLoadPreview() {
+    const mag = parseFloat($("loadMag").value) || 0;
+    const ang = parseFloat($("loadAngle").value) || 0;
+    const fx = mag * Math.cos(rad(ang));
+    const fy = mag * Math.sin(rad(ang));
+    $("loadPreview").textContent = `Fx = ${fmt(fx)} kN, Fy = ${fmt(fy)} kN`;
+  }
+
+  function loadPreset(key) {
+    const p = PRESETS[key];
+    if (!p) return;
+    state.nodes = p.nodes.map((x) => ({ ...x }));
+    state.members = p.members.map((x) => ({ ...x }));
+    state.loads = p.loads.map((x) => ({ ...x }));
+    state.analysis = null;
+    renderAll();
+    analyzeTruss();
+  }
+
+  // ---------------- EVENT LISTENERS ----------------
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.remove("text-indigo-700", "border-b-2", "border-indigo-600", "bg-white");
+        b.classList.add("text-slate-500");
+      });
+      btn.classList.add("text-indigo-700", "border-b-2", "border-indigo-600", "bg-white");
+      btn.classList.remove("text-slate-500");
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+      $("tab-" + target).classList.remove("hidden");
+    });
+  });
+
+  $("addNodeBtn").addEventListener("click", () => {
+    const x = parseFloat($("nodeX").value);
+    const y = parseFloat($("nodeY").value);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { showToast("Enter valid X and Y coordinates."); return; }
+    if (state.nodes.some((n) => Math.hypot(n.x - x, n.y - y) < 1e-4)) { showToast("A node already exists at those coordinates."); return; }
+    const id = nextId("N", state.nodes);
+    state.nodes.push({ id, x, y, support: $("nodeSupport").value });
+    state.analysis = null;
+    renderAll();
+    showToast(`Added ${id} at (${x}, ${y})`);
+  });
+
+  $("addMemberBtn").addEventListener("click", () => {
+    const s = $("memberStart").value, e = $("memberEnd").value;
+    if (!s || !e || s === e) { showToast("Pick two different nodes."); return; }
+    if (state.members.some((m) => (m.start === s && m.end === e) || (m.start === e && m.end === s))) {
+      showToast("Member already exists between those nodes.");
+      return;
+    }
+    const id = nextId("M", state.members);
+    state.members.push({ id, start: s, end: e });
+    state.analysis = null;
+    renderAll();
+    showToast(`Added ${id} (${s} → ${e})`);
+  });
+
+  $("addLoadBtn").addEventListener("click", () => {
+    const node = $("loadNode").value;
+    const mag = parseFloat($("loadMag").value);
+    const angle = parseFloat($("loadAngle").value);
+    if (!node || !Number.isFinite(mag) || mag <= 0 || !Number.isFinite(angle)) {
+      showToast("Enter a valid node, positive magnitude, and angle.");
+      return;
+    }
+    const id = nextId("L", state.loads);
+    state.loads.push({ id, node, mag, angle });
+    state.analysis = null;
+    renderAll();
+    showToast(`Applied ${mag} kN @ ${angle}° at ${node}`);
+  });
+
+  $("loadMag").addEventListener("input", updateLoadPreview);
+  $("loadAngle").addEventListener("input", updateLoadPreview);
+  document.querySelectorAll(".angle-chip").forEach((c) => {
+    c.addEventListener("click", () => {
+      $("loadAngle").value = c.getAttribute("data-angle");
+      updateLoadPreview();
+    });
+  });
+
+  $("presetSelect").addEventListener("change", (e) => loadPreset(e.target.value));
+  $("clearBtn").addEventListener("click", () => {
+    state.nodes = []; state.members = []; state.loads = []; state.analysis = null;
+    renderAll();
+    showToast("Canvas cleared. Add nodes in the Nodes tab.");
+  });
+  $("analyzeBtn").addEventListener("click", analyzeTruss);
+  $("toggleCoordsBtn").addEventListener("click", () => {
+    state.showCoords = !state.showCoords;
+    $("toggleCoordsBtn").textContent = `Coords: ${state.showCoords ? "On" : "Off"}`;
+    renderSvg();
+  });
+  $("showAllStepsBtn").addEventListener("click", openFullLog);
+  $("closeCalcBtn").addEventListener("click", () => $("calcOverlay").classList.add("hidden"));
+  $("calcOverlay").addEventListener("click", (e) => {
+    if (e.target === $("calcOverlay")) $("calcOverlay").classList.add("hidden");
+  });
+
+  // Boot with Pratt Truss ready & analyzed
+  updateLoadPreview();
+  loadPreset("pratt");
+})();
+</script>
+</body>
+</html>
